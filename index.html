@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>Vibe Studio</title>
+    
+    <link rel="manifest" href="manifest.json">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="theme-color" content="#f59e0b">
+    <link rel="apple-touch-icon" href="icon.jpg">
+    
+    <style>
+        body { 
+            background: #000; color: #fff; font-family: -apple-system, system-ui, sans-serif; 
+            margin: 0; padding: env(safe-area-inset-top) 15px env(safe-area-inset-bottom) 15px;
+            display: flex; flex-direction: column; align-items: center; min-height: 100vh; justify-content: center;
+        }
+        .v-box { width: 100%; max-width: 400px; aspect-ratio: 9/16; background: #111; border-radius: 24px; overflow: hidden; position: relative; border: 1px solid #333; }
+        video { width: 100%; height: 100%; object-fit: cover; }
+        video.mirror { transform: scaleX(-1); }
+        .cam-toggle { position: absolute; top: 15px; right: 15px; background: rgba(0,0,0,0.5); border: 1px solid #444; color: #fff; padding: 10px; border-radius: 50%; z-index: 10; display: flex; align-items: center; justify-content: center; }
+        .controls { width: 100%; max-width: 400px; margin-top: 20px; }
+        .card { background: #121212; padding: 18px; border-radius: 20px; margin-bottom: 12px; border: 1px solid #222; }
+        .row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 14px; font-weight: 600; }
+        .btn { background: #222; border: none; color: #fff; padding: 8px 16px; border-radius: 10px; font-weight: 600; font-size: 12px; }
+        .btn.active { background: #f59e0b; color: #000; }
+        input[type=range] { width: 100%; accent-color: #f59e0b; margin-top: 10px; }
+        .rec-btn { width: 100%; padding: 20px; background: #fff; color: #000; border-radius: 20px; font-weight: 800; border: none; font-size: 16px; }
+        #timer { color: #f59e0b; font-family: monospace; position: absolute; top: 15px; left: 15px; background: rgba(0,0,0,0.7); padding: 5px 10px; border-radius: 8px; display: none; z-index: 10; }
+    </style>
+</head>
+<body>
+
+    <h2 style="color:#f59e0b; letter-spacing: 3px; font-size: 16px; margin-bottom: 20px;">VIBE STUDIO</h2>
+
+    <div class="v-box">
+        <video id="vid" autoplay playsinline muted class="mirror"></video>
+        <div id="timer">00:00</div>
+        <button class="cam-toggle" onclick="switchCam()">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6M1 20v-6h6M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>
+        </button>
+    </div>
+
+    <div class="controls">
+        <div class="card">
+            <div class="row"><span>REVERB</span><button id="revB" class="btn" onclick="tRev()">OFF</button></div>
+            <input type="range" id="revS" min="0" max="1" step="0.1" value="0.4" oninput="upd()">
+        </div>
+        <div class="card">
+            <div class="row"><span>ECO</span><button id="ecoB" class="btn" onclick="tEco()">OFF</button></div>
+            <input type="range" id="ecoS" min="0" max="1" step="0.1" value="0.3" oninput="upd()">
+        </div>
+        <button id="recB" class="rec-btn" onclick="toggleRec()">GRABAR VÍDEO HD</button>
+    </div>
+
+    <script>
+        let st, actx, mic, rev, dly, fbk, dry, wR, wE, rc, ch = [], isR = false, rO = false, eO = false, t;
+        let mode = "user";
+
+        async function init() {
+            if (st) st.getTracks().forEach(track => track.stop());
+            const constraints = { 
+                video: { facingMode: mode, width: { ideal: 1920 }, height: { ideal: 1080 } }, 
+                audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } 
+            };
+            try {
+                st = await navigator.mediaDevices.getUserMedia(constraints);
+                document.getElementById('vid').srcObject = st;
+                mode === "user" ? document.getElementById('vid').classList.add('mirror') : document.getElementById('vid').classList.remove('mirror');
+                if (!actx) {
+                    actx = new (window.AudioContext || window.webkitAudioContext)();
+                    mic = actx.createMediaStreamSource(st);
+                    rev = actx.createConvolver();
+                    let ir = actx.createBuffer(2, actx.sampleRate*2, actx.sampleRate);
+                    for(let i=0;i<2;i++) {
+                        let d = ir.getChannelData(i);
+                        for(let j=0;j<d.length;j++) d[j] = (Math.random()*2-1)*Math.pow(1-j/d.length, 3);
+                    }
+                    rev.buffer = ir;
+                    dly = actx.createDelay(); dly.delayTime.value = 0.4;
+                    fbk = actx.createGain(); fbk.gain.value = 0.4;
+                    dry = actx.createGain(); wR = actx.createGain(); wE = actx.createGain();
+                    mic.connect(dry); mic.connect(rev); rev.connect(wR);
+                    mic.connect(dly); dly.connect(fbk); fbk.connect(dly); dly.connect(wE);
+                } else {
+                    mic.disconnect(); mic = actx.createMediaStreamSource(st);
+                    mic.connect(dry); mic.connect(rev); mic.connect(dly);
+                }
+                upd();
+            } catch(e) { console.error(e); }
+        }
+
+        async function switchCam() { mode = (mode === "user") ? "environment" : "user"; await init(); }
+        function upd() {
+            if(!actx) return;
+            wR.gain.setTargetAtTime(rO ? parseFloat(document.getElementById('revS').value) : 0, actx.currentTime, 0.05);
+            wE.gain.setTargetAtTime(eO ? parseFloat(document.getElementById('ecoS').value) : 0, actx.currentTime, 0.05);
+        }
+        function tRev() { rO=!rO; document.getElementById('revB').innerText=rO?'ON':'OFF'; document.getElementById('revB').className=rO?'btn active':'btn'; upd(); }
+        function tEco() { eO=!eO; document.getElementById('ecoB').innerText=eO?'ON':'OFF'; document.getElementById('ecoB').className=eO?'btn active':'btn'; upd(); }
+
+        async function toggleRec() {
+            if(!st) await init();
+            if(actx.state==='suspended') await actx.resume();
+            if(!isR) {
+                let dst = actx.createMediaStreamDestination();
+                dry.connect(dst); wR.connect(dst); wE.connect(dst);
+                let mx = new MediaStream([...st.getVideoTracks(), ...dst.stream.getAudioTracks()]);
+                let type = MediaRecorder.isTypeSupported('video/mp4;codecs=h264') ? 'video/mp4;codecs=h264' : 'video/webm';
+                rc = new MediaRecorder(mx, { mimeType: type, videoBitsPerSecond: 5000000 });
+                rc.ondataavailable = e => { if(e.data.size > 0) ch.push(e.data); };
+                rc.onstop = () => {
+                    let b = new Blob(ch, { type: type });
+                    let u = URL.createObjectURL(b);
+                    let a = document.createElement('a'); a.href = u;
+                    a.download = `VIBE_${Date.now()}.${type.includes('mp4')?'mp4':'webm'}`;
+                    a.click(); ch = [];
+                };
+                rc.start(); isR=true;
+                document.getElementById('recB').innerText = "DETENER";
+                document.getElementById('recB').style.background = "#ff4444";
+                document.getElementById('timer').style.display = "block";
+                let s = 0; t = setInterval(() => {
+                    s++; let m=Math.floor(s/60), sec=s%60;
+                    document.getElementById('timer').innerText = `${m.toString().padStart(2,'0')}:${sec.toString().padStart(2,'0')}`;
+                }, 1000);
+            } else {
+                rc.stop(); isR=false;
+                document.getElementById('recB').innerText = "GRABAR VÍDEO HD";
+                document.getElementById('recB').style.background = "#fff";
+                document.getElementById('timer').style.display = "none";
+                clearInterval(t);
+            }
+        }
+
+        // Registro del Service Worker corregido
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+                navigator.serviceWorker.register('./sw.js')
+                    .then(reg => console.log('Vibe Ready:', reg.scope))
+                    .catch(err => console.log('Error:', err));
+            });
+        }
+    </script>
+</body>
+</html>
